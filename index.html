@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Melodify Web</title>
+    <script src="https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.js"></script>
+    <style>
+        body { font-family: sans-serif; padding: 2rem; max-width: 600px; }
+        .controls { margin-top: 1rem; display: flex; gap: 10px; }
+        #status { margin-top: 1rem; font-weight: bold; color: #555; }
+    </style>
+</head>
+<body>
+
+    <h1>🎹 Melodify</h1>
+    <p>Convert your images into generative MIDI arrangements.</p>
+
+    <input type="file" id="imageInput" accept="image/png, image/jpeg">
+    
+    <div class="controls">
+        <button id="convertBtn" disabled>Loading Engine...</button>
+    </div>
+
+    <div id="status">Initializing Pyodide... this may take a moment.</div>
+
+    <script>
+        let pyodide;
+
+        async function initWebAssembly() {
+            // 1. Load Pyodide environment
+            pyodide = await loadPyodide();
+            
+            // 2. Load required Python packages
+            await pyodide.loadPackage(["micropip", "Pillow"]);
+            const micropip = pyodide.pyimport("micropip");
+            await micropip.install("mido");
+
+            // 3. Fetch your adapted python script (assuming it's in the same directory)
+            const response = await fetch('melodify_core.py');
+            const pythonCode = await response.text();
+            pyodide.runPython(pythonCode);
+
+            document.getElementById('status').innerText = "Ready!";
+            document.getElementById('convertBtn').disabled = false;
+        }
+
+        document.getElementById('convertBtn').addEventListener('click', async () => {
+            const fileInput = document.getElementById('imageInput');
+            if (fileInput.files.length === 0) {
+                alert("Please select an image first!");
+                return;
+            }
+
+            const file = fileInput.files[0];
+            document.getElementById('status').innerText = "Analyzing image and generating MIDI...";
+
+            try {
+                // 1. Read the uploaded file into a Uint8Array
+                const arrayBuffer = await file.arrayBuffer();
+                const uint8Array = new Uint8Array(arrayBuffer);
+
+                // 2. Pass the byte array into the Python environment
+                pyodide.globals.set("js_image_data", uint8Array);
+
+                // 3. Run the python function and get the MIDI bytes back
+                const midiBytes = pyodide.runPython(`
+                    generate_midi_from_bytes(bytes(js_image_data), base_bpm=120, humanize=True)
+                `);
+
+                // 4. Convert the returned Python memory view to a JS Blob
+                const midiBlob = new Blob([midiBytes.toJs()], { type: "audio/midi" });
+                
+                // 5. Trigger a browser download
+                const downloadUrl = URL.createObjectURL(midiBlob);
+                const a = document.createElement('a');
+                a.href = downloadUrl;
+                a.download = file.name.split('.')[0] + "_melodify.mid";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(downloadUrl);
+
+                document.getElementById('status').innerText = "MIDI generated and downloaded!";
+            } catch (error) {
+                console.error("Error generating MIDI:", error);
+                document.getElementById('status').innerText = "Error generating MIDI. Check console.";
+            }
+        });
+
+        // Boot up the engine
+        initWebAssembly();
+    </script>
+</body>
+</html>
